@@ -1,6 +1,6 @@
 import logging
 from agents.PaperRelevanceAgent import PaperRelevanceAgent
-from agents.TextQueryAgent import TextQueryAnswerAgent
+from agents.TextQueryAgent import TextQueryAgent
 from agents.TopParagraphsAgent import TopParagraphsAgent
 
 # Configure logging
@@ -16,7 +16,7 @@ def main():
         # Initialize the agents
         relevance_agent = PaperRelevanceAgent()
         paragraph_agent = TopParagraphsAgent()
-        answer_agent = TextQueryAnswerAgent()
+        answer_agent = TextQueryAgent()
 
         # Example query
         query = "What are the latest developments in lung cancer? "
@@ -26,10 +26,12 @@ def main():
         paper_results = relevance_agent.run(query)
         print(f"\nRelevant papers found: {paper_results.content}")
 
-        paragraph_results = paragraph_agent.run(f"query: {query}, paper_results:{paper_results}")
+        paragraph_results = paragraph_agent.run(
+            f"query: {query}, paper_results:{paper_results}")
         print(f"\nRelevant paragraphs found: {paragraph_results.content}")
 
-        final_answer = answer_agent.run(f"query: {query}, paragraph_results:{paragraph_results}")
+        final_answer = answer_agent.run(
+            f"query: {query}, paragraph_results:{paragraph_results}")
         print(f"\nFinal answer: {final_answer.content}")
 
         return final_answer

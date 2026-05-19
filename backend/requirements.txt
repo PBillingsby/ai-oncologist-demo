@@ -5,3 +5,9 @@ scikit-learn
 sentence-transformers
 PyPDF2
 pypdf
+flask
+aiohttp
+python-dotenv
+requests
+uvicorn
+fastapi

@@ -1,9 +1,17 @@
+"""
+TopParagraphsAgent Module
+
+This module provides the TopParagraphsAgent class that extracts 
+the most relevant paragraphs from PDF documents.
+"""
+
 import logging
 import os
 import json
 import asyncio
 import aiohttp
-from typing import List, Optional, Dict, Any
+from typing import List, Dict, Any, Optional
+
 from dotenv import load_dotenv
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.document_loaders import PyPDFLoader
@@ -19,15 +27,16 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 load_dotenv()
 
-BATCH_SIZE = 10  # Process 10 paragraphs concurrently
+# Default batch size for concurrent processing
+BATCH_SIZE = int(os.getenv("BATCH_SIZE", "10"))
 
 
 async def score_paragraphs_batch(
-        session: aiohttp.ClientSession,
-        paragraphs: List[str],
-        query: str,
-        base_url: str,
-        api_key: str
+    session: aiohttp.ClientSession,
+    paragraphs: List[str],
+    query: str,
+    base_url: str,
+    api_key: str
 ) -> List[float]:
     """Score a batch of paragraphs concurrently."""
 
@@ -43,13 +52,22 @@ async def score_paragraphs_batch(
                 ],
                 "temperature": 0.1
             }
-            headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+            headers = {"Authorization": f"Bearer {api_key}",
+                       "Content-Type": "application/json"}
 
             async with session.post(f"{base_url}/chat/completions", json=payload, headers=headers) as response:
                 if response.status == 200:
                     result = await response.json()
-                    return min(max(float(result['choices'][0]['message']['content'].strip()), 0.0), 1.0)
-                return 0.0
+                    score_text = result['choices'][0]['message']['content'].strip(
+                    )
+                    try:
+                        return min(max(float(score_text), 0.0), 1.0)
+                    except ValueError:
+                        logger.error(f"Invalid score value: {score_text}")
+                        return 0.0
+                else:
+                    logger.error(f"API error: {response.status}")
+                    return 0.0
         except Exception as e:
             logger.error(f"Error scoring paragraph: {str(e)}")
             return 0.0
@@ -57,16 +75,64 @@ async def score_paragraphs_batch(
     return await asyncio.gather(*(score_single(p) for p in paragraphs))
 
 
-def extract_relevant_paragraphs(query: str, filenames: Optional[List[str]] = None) -> str:
-    """Wrapper function for async implementation."""
-    return asyncio.run(extract_relevant_paragraphs_async(query, filenames))
+def extract_with_filenames(payload: str) -> str:
+    """
+    Extract relevant paragraphs from specified files.
+
+    Args:
+        payload: JSON string with 'query' and 'paper_results' fields
+
+    Returns:
+        JSON string with extracted paragraphs by filename
+    """
+    try:
+        # Parse the input payload
+        data = json.loads(payload)
+        query = data.get("query")
+        paper_results = data.get("paper_results")
+
+        if not query:
+            logger.error("Missing required field 'query' in payload")
+            return json.dumps({"error": "Missing required field 'query'"})
+
+        if not paper_results:
+            logger.error("Missing required field 'paper_results' in payload")
+            return json.dumps({"error": "Missing required field 'paper_results'"})
+
+        # Log what we're processing
+        logger.info(f"Extracting paragraphs for query: {query}")
+        logger.info(f"Using paper results: {paper_results}")
+
+        # Call the async implementation
+        return asyncio.run(extract_relevant_paragraphs_async(query, paper_results))
+    except json.JSONDecodeError:
+        logger.error(f"Failed to parse JSON payload: {payload}")
+        return json.dumps({"error": "Invalid JSON payload"})
+    except Exception as e:
+        logger.error(f"Error in extract_with_filenames: {str(e)}")
+        return json.dumps({"error": f"Failed to extract paragraphs: {str(e)}"})
 
 
-async def extract_relevant_paragraphs_async(query: str, filenames: Optional[List[str]] = None) -> str:
-    """Extract relevant paragraphs using parallel processing."""
-    project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    docs_path = os.path.join(project_root, "documents")
+async def extract_relevant_paragraphs_async(query: str, filenames: List[str]) -> str:
+    """
+    Extract relevant paragraphs using parallel processing.
 
+    Args:
+        query: The search query
+        filenames: List of PDF filenames to process
+
+    Returns:
+        JSON string with relevant paragraphs by filename
+    """
+    # Get documents directory from environment
+    docs_path = os.getenv("DOCUMENTS_DIR", "documents")
+
+    # Ensure docs_path exists and is valid
+    if not os.path.exists(docs_path):
+        logger.warning(f"Documents directory not found: {docs_path}")
+        return json.dumps({"error": f"Documents directory not found: {docs_path}"})
+
+    # Get configuration from environment
     chunk_size = int(os.getenv("CHUNK_SIZE", "1000"))
     chunk_overlap = int(os.getenv("CHUNK_OVERLAP", "200"))
     relevance_threshold = float(os.getenv("RELEVANCE_THRESHOLD", "0.3"))
@@ -74,16 +140,13 @@ async def extract_relevant_paragraphs_async(query: str, filenames: Optional[List
     base_url = os.getenv("BASE_URL", "https://api.deepseek.com")
     api_key = os.getenv("OPENAI_API_KEY")
 
+    # Create text splitter
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
         chunk_overlap=chunk_overlap,
         separators=["\n\n", "\n", ".", "!", "?", ",", " ", ""],
         length_function=len
     )
-
-    if not os.path.exists(docs_path):
-        logger.warning(f"Documents directory not found. Creating: {docs_path}")
-        os.makedirs(docs_path)
 
     def load_document(file_path: str) -> Optional[List[str]]:
         """Load and split a PDF document into paragraphs."""
@@ -93,21 +156,16 @@ async def extract_relevant_paragraphs_async(query: str, filenames: Optional[List
             pages = loader.load_and_split()
             full_text = " ".join(page.page_content for page in pages)
             paragraphs = text_splitter.split_text(full_text)
-            logger.info(f"Successfully loaded document with {len(paragraphs)} paragraphs")
+            logger.info(
+                "Successfully loaded document with %d paragraphs", len(paragraphs))
+
             return paragraphs
         except Exception as e:
             logger.error(f"Error loading document {file_path}: {str(e)}")
             return None
 
     try:
-        if filenames is None:
-            filenames = [f for f in os.listdir(docs_path) if f.lower().endswith('.pdf')]
-
-        if not filenames:
-            logger.warning("No PDF files found to analyze")
-            return json.dumps({})
-
-        results: Dict[str, List[Dict[str, Any]]] = {}
+        results = {}
         total_paragraphs = 0
         relevant_paragraphs = 0
 
@@ -128,12 +186,17 @@ async def extract_relevant_paragraphs_async(query: str, filenames: Optional[List
                 # Process in batches
                 for chunk in [paragraphs[i:i + BATCH_SIZE] for i in range(0, len(paragraphs), BATCH_SIZE)]:
                     scores = await score_paragraphs_batch(session, chunk, query, base_url, api_key)
-                    relevant = [(p, s) for p, s in zip(chunk, scores) if s > relevance_threshold]
-                    scored_paragraphs.extend({"text": p, "relevance_score": round(s, 4)} for p, s in relevant)
+                    relevant = [(p, s) for p, s in zip(
+                        chunk, scores) if s > relevance_threshold]
+                    scored_paragraphs.extend({
+                        "text": p,
+                        "relevance_score": round(s, 4)
+                    } for p, s in relevant)
                     relevant_paragraphs += len(relevant)
 
                 if scored_paragraphs:
-                    scored_paragraphs.sort(key=lambda x: x["relevance_score"], reverse=True)
+                    scored_paragraphs.sort(
+                        key=lambda x: x["relevance_score"], reverse=True)
                     results[filename] = scored_paragraphs[:max_paragraphs]
 
         logger.info(f"Analysis complete. Found {relevant_paragraphs} relevant paragraphs "
@@ -153,11 +216,11 @@ class TopParagraphsAgent(Agent):
             name="Top Paragraph Assistant",
             role="Extract most relevant paragraphs from documents",
             model=OpenAILike(
-                id=os.getenv("MODEL"),
+                id=os.getenv("MODEL", "deepseek-chat"),
                 api_key=os.getenv("OPENAI_API_KEY"),
-                base_url=os.getenv("BASE_URL"),
+                base_url=os.getenv("BASE_URL", "https://api.deepseek.com"),
             ),
-            tools=[extract_relevant_paragraphs],  # Use the wrapper function directly
+            tools=[extract_with_filenames],
             instructions=[
                 "Extract the most relevant paragraphs from the specified papers and return raw results"
             ],
@@ -166,24 +229,3 @@ class TopParagraphsAgent(Agent):
             expected_output="extracted document content",
             markdown=True
         )
-
-
-if __name__ == "__main__":
-    try:
-        # Example research paper filenames
-        test_filenames = [
-            "Donington, Jessica (author)_Hu, Xiaohan (author)_Zhang, Su (auth - Real-world Neoadjuvant Treatment Patterns and Outcomes in Resected Non-Small Cell Lung Cancer (2024, Elsevier BV) [10.1016_j.cllc.2024.03.006].pdf"
-        ]
-
-        # Initialize the paper analysis agent
-        agent = TopParagraphsAgent()
-
-        # Process query
-        query = "What are the latest treatments for lung cancer?"
-        print(f"\nAnalyzing research papers for query: {query}")
-
-        analysis_response = agent.run(json.dumps(test_filenames))
-        print(f"\nPaper analysis results: {analysis_response.content}")
-
-    except Exception as e:
-        logger.error(f"Error in paper analysis process: {str(e)}")

@@ -1,8 +1,16 @@
-from dotenv import load_dotenv
-from phi.agent import Agent
+"""
+TextQueryAgent Module
+
+This module provides the TextQueryAgent class that answers
+user queries based on provided text passages.
+"""
+
 import os
 import logging
+from typing import Dict, List, Any, Optional
 
+from dotenv import load_dotenv
+from phi.agent import Agent
 from phi.model.openai import OpenAILike
 
 # Configure logging
@@ -14,30 +22,42 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 load_dotenv()
 
-class TextQueryAnswerAgent(Agent):
-    """Agent that answers queries by analyzing provided text passages."""
+
+class TextQueryAgent(Agent):
+    """
+    Agent that answers queries by analyzing provided text passages.
+
+    This agent takes a query and relevant text paragraphs and generates
+    a comprehensive answer based solely on the provided information.
+    """
+
     def __init__(self):
+        """Initialize the TextQueryAgent with its model and instructions."""
         super().__init__(
             name="Text Query Answer Assistant",
             role="Answer questions by analyzing provided text passages",
             model=OpenAILike(
-                id=os.getenv("MODEL"),
+                id=os.getenv("MODEL", "deepseek-chat"),
                 api_key=os.getenv("OPENAI_API_KEY"),
-                base_url=os.getenv("BASE_URL"),
+                base_url=os.getenv("BASE_URL", "https://api.deepseek.com"),
             ),
             instructions=[
                 "Answer queries using only the provided text passages",
                 "Base answers strictly on the given text content",
-                "Provide clear answers focused on the query"
+                "Provide clear, comprehensive answers focused on the query",
+                "If the provided passages don't contain relevant information to the query, explicitly state this",
+                "Use appropriate citation formatting when referencing specific information from the passages",
+                "Organize the response into coherent paragraphs, with a clear introduction and conclusion"
             ],
-            show_tool_calls=True,
             markdown=True
         )
 
+
 if __name__ == "__main__":
+    """Test the TextQueryAgent with a sample query and paragraphs."""
     try:
         # Initialize the agent
-        answer_agent = TextQueryAnswerAgent()
+        answer_agent = TextQueryAgent()
 
         # Test data
         test_query = "What are the latest treatments for lung cancer?"
@@ -67,11 +87,21 @@ if __name__ == "__main__":
             - Challenges remain in selecting the optimal regimen for individual patients, given the variety of available options."""
 
         # Create input combining query and paragraphs
-        input_text = f"""Query: {test_query}. Relevant Research Paragraphs: {test_paragraphs}"""
+        input_text = f"""Query: {test_query}
+
+Relevant Research Paragraphs:
+{test_paragraphs}"""
 
         # Generate answer
         logger.info("Generating answer from query and paragraphs...")
-        answer_agent.print_response(input_text, stream=True)
+        answer_response = answer_agent.run(input_text)
+
+        # Print the result
+        print("\n" + "="*80)
+        print("QUERY:", test_query)
+        print("="*80)
+        print(answer_response.content)
+        print("="*80)
 
     except Exception as e:
         logger.error(f"Error in text query answer process: {str(e)}")
